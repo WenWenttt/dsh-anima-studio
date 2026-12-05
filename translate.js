@@ -5,6 +5,8 @@
 import { translateCN, hasChinese } from './tags.js';
 
 const CACHE_MAX = 128;
+/** 结果缓存：TTL 10 分钟，词库/模型换了以后不会一直返回旧结果。 */
+const CACHE_TTL_MS = 10 * 60 * 1000;
 const cache = new Map();
 
 /** 三种引擎：dict 只用词典（离线、可控）；llm 只用模型；auto 先词典，切不干净再让模型兜底。 */
@@ -324,10 +326,12 @@ export async function llmTags(ctx, config, text, mode) {
   const source = String(text || '').trim();
   if (!source) return { text: '', tags: [], provider: '', model: '' };
   const resolvedMode = pickMode(mode);
-  const cacheKey = `${resolvedMode}\n${source}`;
+  const route = resolveRoute(ctx, config);
+  const cacheKey = `${resolvedMode}\n${route.provider}/${route.model}\n${source}`;
 
   const hit = cache.get(cacheKey);
-  if (hit) return { ...hit, cached: true };
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return { ...hit.value, cached: true };
+  if (hit) cache.delete(cacheKey);
 
   const timeoutMs = clampInt(config.llmTimeoutMs, 1000, 120000, 30000);
   const signal = AbortSignal.timeout(timeoutMs);
@@ -346,7 +350,7 @@ export async function llmTags(ctx, config, text, mode) {
   const value = { text: tags.join(', '), tags, provider: result.provider, model: result.model };
 
   if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
-  cache.set(cacheKey, value);
+  cache.set(cacheKey, { at: Date.now(), value });
   return value;
 }
 
@@ -358,7 +362,10 @@ export async function llmTags(ctx, config, text, mode) {
 export async function resolveTags(ctx, config, text, engine, mode, options) {
   const resolvedMode = pickMode(mode);
   const engineMode = pickEngine(engine);
-  const dict = translateCN(text, { appearance: Boolean(options && options.appearance) });
+  const dict = translateCN(text, {
+    appearance: Boolean(options && options.appearance),
+    appearanceBlock: (options && options.appearanceBlock) || [],
+  });
   const usable = Boolean(dict.text) && dict.dropped === 0;
 
   if (engineMode === 'dict' || !hasChinese(text) || (engineMode === 'auto' && usable)) {

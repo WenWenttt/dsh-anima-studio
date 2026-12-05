@@ -1,6 +1,6 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import z from '@deepseek-ai/schemastery';
-import { mkdir, readdir, readFile, writeFile, rm, rename } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile, rm, rename, access } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { hasChinese, DICTIONARY_SIZE, CHARACTER_COUNT, PRESET_COUNT } from './tags.js';
 import { PRESETS as TAG_PRESETS, ARTISTS as TAG_ARTISTS, NEGATIVES as TAG_NEGATIVES } from './tagdata.js';
@@ -33,6 +33,8 @@ export const Config = z.object({
   llmTimeoutMs: z.number().default(30000),
   llmMaxTokens: z.number().default(320),
   llmSystemPrompt: z.string().default(TAGS_SYSTEM_PROMPT),
+  /** 角色自动补外观时要跳过的标签，逗号分隔，如 huge breasts, ring。 */
+  appearanceBlocklist: z.string().default(''),
 });
 
 const API = '/api/anima-studio';
@@ -142,6 +144,21 @@ async function listJobs(dir, limit = 60) {
 
 function imagePath(dir, id, index) {
   return join(dir, id, `${String(index).padStart(3, '0')}.png`);
+}
+
+/** 用本机默认程序打开一个文件（Windows / macOS / Linux）。detached，不阻塞宿主进程。 */
+function openLocally(target) {
+  return new Promise((resolve, reject) => {
+    const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+    try {
+      const child = spawn(command, [target], { detached: true, stdio: 'ignore', windowsHide: true });
+      child.on('error', reject);
+      child.unref();
+      resolve();
+    } catch (error) {
+      reject(error);
+    }
+  });
 }
 
 /* ------------------------------------------------------------------ *
@@ -1122,6 +1139,10 @@ function registerRoutes(ctx, config) {
                 const mode = pickMode(body.mode);
                 const out = await resolveTags(ctx, config, text, engine, mode, {
                   appearance: body.appearance === true,
+                  appearanceBlock: String(config.appearanceBlocklist || '')
+                    .split(/[,，\s]+/)
+                    .map((tag) => tag.trim())
+                    .filter(Boolean),
                 });
                 if (out.engine === undefined) out.engine = engine;
                 return json(200, {
@@ -1195,6 +1216,20 @@ function registerRoutes(ctx, config) {
                 }
                 const job = await readJob(dir, id);
                 if (!job) return json(404, { error: '任务不存在' });
+                if (body.action === 'open') {
+                  if (job.status !== 'complete' || !job.images?.length) {
+                    return json(400, { error: '这个任务还没有可打开的图片' });
+                  }
+                  const index = Math.max(0, Math.min(Number(body.index) || 0, job.images.length - 1));
+                  const file = imagePath(dir, id, index);
+                  try {
+                    await access(file);
+                  } catch {
+                    return json(404, { error: '图片文件已不存在（可能被移动或删除）' });
+                  }
+                  await openLocally(file);
+                  return json(200, { opened: file });
+                }
                 if (body.action === 'favorite') job.favorite = !job.favorite;
                 else if (body.action === 'archive') job.archived = !job.archived;
                 else return json(400, { error: '不支持的操作' });
@@ -1251,6 +1286,7 @@ export function apply(ctx, config) {
     llmModel: String(config?.llmModel || '').trim(),
     llmTimeoutMs: Number(config?.llmTimeoutMs) > 0 ? Number(config.llmTimeoutMs) : 30000,
     llmMaxTokens: Number(config?.llmMaxTokens) > 0 ? Number(config.llmMaxTokens) : 320,
+    appearanceBlocklist: typeof config?.appearanceBlocklist === 'string' ? config.appearanceBlocklist : '',
     llmSystemPrompt: typeof config?.llmSystemPrompt === 'string' && config.llmSystemPrompt.trim()
       ? config.llmSystemPrompt
       : TAGS_SYSTEM_PROMPT,

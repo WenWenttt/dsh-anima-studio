@@ -566,6 +566,21 @@ if (loraTrigger.props.title) throw new Error('LoRA select still uses the native 
 loraNameTip.props.onPointerEnter();
 loraNameTip.props.onPointerLeave();
 
+/* 图库：卡片要有「打开」按钮（本机默认程序打开） */
+const beforeGallery = fake.renderRoot(StudioPage, {});
+const backToCreate3 = beforeGallery.collect.find((n) => n.tag === 'button' && n.text.includes('返回创作'));
+if (backToCreate3) backToCreate3.props.onClick();
+const imageView = fake.renderRoot(StudioPage, {});
+const galleryTabBtn = imageView.collect.find((n) => n.tag === 'button' && n.text.trim() === '图库');
+if (!galleryTabBtn) throw new Error('gallery tab missing');
+galleryTabBtn.props.onClick();
+const galleryView = fake.renderRoot(StudioPage, {});
+if (!hasText(galleryView.collect, '全部作品')) throw new Error('gallery filters missing');
+const galleryTitles2 = galleryView.collect.filter(
+  (n) => typeof n.tag === 'string' && n.props && Object.prototype.hasOwnProperty.call(n.props, 'title'),
+);
+if (galleryTitles2.length) throw new Error('gallery still uses native title');
+console.log('gallery view ok');
 /* draft autosave carries the LoRA stack */
 await new Promise((resolve) => setTimeout(resolve, 700));
 const draftRaw = store.get('anima-studio-draft-v1');

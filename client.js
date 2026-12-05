@@ -258,7 +258,10 @@ window.__ModuleLoader__.load({
 .as-gcard img { width:100%; display:block; cursor:zoom-in; background:#00000010; }
 .as-gmeta { padding:8px 10px; font-size:11px; color: var(--dsw-alias-text-secondary, light-dark(#6a6a74,#9a9aa6)); line-height:1.5; }
 .as-clamp { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-.as-gactions { display:flex; gap:6px; margin-top:6px; align-items:center; }
+.as-gactions { display:flex; gap:6px; margin-top:6px; align-items:center; flex-wrap:wrap; }
+.as-gactions .as-gbtns { margin-left:auto; display:flex; gap:6px; flex-wrap:nowrap; }
+.as-gactions .as-gbtns .as-btn { padding:3px 9px; font-size:11.5px; line-height:1.6; white-space:nowrap; }
+.as-gactions .as-gmeta-dim { white-space:nowrap; }
 .as-star { cursor:pointer; border:none; background:transparent; font-size:15px; line-height:1; padding:0 2px; color:#e0a020; }
 .as-toolbar { display:flex; gap:10px; align-items:center; padding:14px 16px 10px; }
 .as-search { flex:1 1 auto; max-width:320px; }
@@ -1747,6 +1750,26 @@ window.__ModuleLoader__.load({
         }
         setTranslating(true);
         try {
+          // 先让词典结果立刻落到输入框（本地毫秒级），模型回来后再替换——
+          // 长句走模型要等一两秒，这样中间不会是一片空白。
+          try {
+            const fast = await api('/translate', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                text: source,
+                engine: 'dict',
+                mode: form.mode,
+                appearance: Boolean(form.tagAppearance),
+              }),
+            });
+            if (fast && fast.text) {
+              patch({ prompt: fast.text });
+              setNote(`先用内置词典转了一版：${fast.text}` + (fast.dropped ? `（${fast.dropped} 个字没收录，正在问模型）` : ''));
+            }
+          } catch {
+            /* 词典这一步失败不影响后面，模型路线继续 */
+          }
           const r = await api('/translate', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -1861,6 +1884,14 @@ window.__ModuleLoader__.load({
               body: JSON.stringify({ id, action: 'delete' }),
             });
             if (current && current.id === id) setCurrent(null);
+          } else if (action === 'open') {
+            await api('/action', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ id, action: 'open' }),
+            });
+            notify('已在本机打开这张图');
+            return;
           } else {
             await api('/action', {
               method: 'POST',
@@ -2840,12 +2871,16 @@ window.__ModuleLoader__.load({
                             'aria-label': job.favorite ? '取消星标' : '设为星标',
                             onClick: () => act(job.id, 'favorite'),
                           }, job.favorite ? '★' : '☆'),
-                          h('span', null, `${job.width}×${job.height} · ${job.steps}步`),
-                          h('span', { className: 'as-spacer' }),
-                          h('button', { type: 'button', className: 'as-btn ghost sm', onClick: () => reuse(job) }, '复用'),
-                          h('button', { type: 'button', className: 'as-btn ghost sm', onClick: () => act(job.id, 'archive') },
-                            job.archived ? '取消归档' : '归档'),
-                          h('button', { type: 'button', className: 'as-btn ghost sm danger', onClick: () => act(job.id, 'delete') }, '删除'),
+                          h('span', { className: 'as-gmeta-dim' }, `${job.width}×${job.height} · ${job.steps}步`),
+                          h(
+                            'div',
+                            { className: 'as-gbtns' },
+                            h('button', { type: 'button', className: 'as-btn ghost sm', onClick: () => act(job.id, 'open') }, '打开'),
+                            h('button', { type: 'button', className: 'as-btn ghost sm', onClick: () => reuse(job) }, '复用'),
+                            h('button', { type: 'button', className: 'as-btn ghost sm', onClick: () => act(job.id, 'archive') },
+                              job.archived ? '取消归档' : '归档'),
+                            h('button', { type: 'button', className: 'as-btn ghost sm danger', onClick: () => act(job.id, 'delete') }, '删除'),
+                          ),
                         ),
                         job.archived ? h('div', { style: { marginTop: 4, fontSize: 10 } }, '已归档') : null,
                       ),

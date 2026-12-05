@@ -147,7 +147,7 @@ Animagine 是 SDXL 架构，文本编码器是英文 CLIP，中文会被切成�
 - 「穿着→wearing」这类非标签词条丢弃，同时把「穿着/戴着/身穿」等并入虚词表，不计入丢字
 - 同一中文键多来源时：手写词条 > 词库分类标签 > 别名 > 角色名（所以「极光 → aurora」不会被同名角色抢走，「少女 → 1girl」也不会被口语写法盖掉）
 
-**角色自动补外观**：创作页「画面描述」下方有一个勾选框（和场景模板、画师风格同一行）。勾上后，命中的角色会顺带补它的发色/瞳色/服装等外观标签（如 阿米娅 → `amiya (arknights), brown hair, ponytail, blue eyes, rabbit ears, ring, hood, black pantyhose, small breasts`）；不勾只输出角色标签本身。开关状态随草稿保存。
+**角色自动补外观**：创作页「画面描述」下方有一个勾选框（和场景模板、画师风格同一行）；不想被自动补上的标签可以用配置 `appearanceBlocklist` 排除。勾上后，命中的角色会顺带补它的发色/瞳色/服装等外观标签（如 阿米娅 → `amiya (arknights), brown hair, ponytail, blue eyes, rabbit ears, ring, hood, black pantyhose, small breasts`）；不勾只输出角色标签本身。开关状态随草稿保存。
 
 #### 场景模板 / 画师风格 / 负面预设
 
@@ -220,7 +220,7 @@ POST /api/anima-studio/translate
 
 - 顶部搜索框按提示词过滤
 - 右上筛选：全部作品 / 星标 / 已归档
-- 每张卡片：★ 星标、复用参数、归档（可取消）、删除（彻底删除，含确认）
+- 每张卡片：★ 星标、**打开（用本机默认看图程序）**、复用参数、归档（可取消）、删除（彻底删除，含确认）
 - 已归档的作品不出现在「全部作品」里，只在「已归档」筛选下可见
 - 空状态带「+ 创作第一张」按钮
 
@@ -268,6 +268,7 @@ upper body, outdoors, masterpiece, high score, great score, absurdres
 | `llmProvider` / `llmModel` | 空（跟随） | 中文转换用的模型通道。留空 = 跟随 DSH 当前模型；填了也要存在于宿主目录，否则自动回落 |
 | `llmTimeoutMs` / `llmMaxTokens` | `30000` / `320` | 模型转换的超时与长度 |
 | `llmSystemPrompt` | 内置 | 想换转换风格时整段替换（模式规则仍会追加） |
+| `appearanceBlocklist` | 空 | 角色自动补外观时跳过的标签，逗号分隔（如 `huge breasts, ring`） |
 
 ```yaml
 - id: anima-studio

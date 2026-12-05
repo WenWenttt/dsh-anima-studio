@@ -68,6 +68,15 @@ check('appearance completion appends the character look', withLook.text.includes
 const plainLook = await resolveTags(undefined, {}, '阿米娅', 'dict', 'txt2img');
 check('appearance stays off unless asked', !plainLook.text.includes('brown hair'), plainLook.text);
 
+/* 同义词与颜色扩展：口语句式不再落到「未收录」 */
+const synonym = await resolveTags(undefined, {}, '黑丝', 'dict', 'txt2img');
+check('synonym phrase maps to its tag', synonym.text.includes('black pantyhose'), synonym.text);
+const darkGreen = await resolveTags(undefined, {}, '墨绿头发', 'dict', 'txt2img');
+check('extended colour + object compound works', darkGreen.text.includes('dark green hair'), darkGreen.text);
+
+/* 外观黑名单：勾了补外观也能跳过不想要的标签 */
+const blocked = await resolveTags(undefined, {}, '阿米娅', 'dict', 'txt2img', { appearance: true, appearanceBlock: ['ring', 'small breasts'] });
+check('appearance blocklist removes tags', blocked.text.includes('amiya (arknights)') && !blocked.text.includes('ring'), blocked.text);
 const single = await resolveTags(undefined, {}, '龙', 'dict', 'txt2img');
 check('single-character keys are not matched', !single.text.includes('dragon'), single.text);
 

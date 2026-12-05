@@ -255,11 +255,38 @@ const STOPWORDS = [
   '穿着', '戴着', '身穿', '身着', '穿上', '换上', '是很', '有点', '稍微', '一些',
 ].sort((a, b) => b.length - a.length);
 
+// 同义词 / 口语句式：大词库里只有「蓝色眼睛」这种标准写法，
+// 这些常见说法单独补一条，比扩词库便宜也更准（命中即最高优先级）。
+const SYNONYM_PAIRS = [
+  ['及腰长发', 'very long hair'],
+  ['齐腰长发', 'very long hair'],
+  ['及肩发', 'medium hair'],
+  ['半睁眼', 'half-closed eyes'],
+  ['死鱼眼', 'dead eyes'],
+  ['没穿衣服', 'completely nude'],
+  ['一丝不挂', 'completely nude'],
+  ['全身赤裸', 'completely nude'],
+  ['泡泡袜', 'loose socks'],
+  ['黑丝', 'black pantyhose'],
+  ['白丝', 'white pantyhose'],
+  ['渔网袜', 'fishnet pantyhose'],
+  ['过膝长袜', 'thighhighs'],
+  ['单马尾', 'ponytail'],
+  ['高扎马尾', 'high ponytail'],
+  ['双低马尾', 'low twintails'],
+  ['吊带背心', 'camisole'],
+  ['无袖上衣', 'sleeveless shirt'],
+  ['西装外套', 'blazer'],
+  ['水手服', 'sailor uniform'],
+  ['内八字', 'pigeon-toed'],
+  ['儿童体型', 'child'],
+  ['巨大的胸', 'huge breasts'],
+];
 // 合并词表：先用手写词条（针对 danbooru 调过），再用大词库补齐；
 // 同一中文先到先得，避免大词库里的口语写法盖掉「少女→1girl」这种更准的映射。
 const SEEN_ZH = new Set();
 const PAIRS = [];
-for (const [zh, en] of [...CURATED_PAIRS, ...EXTRA_PAIRS, ...BIG_PAIRS]) {
+for (const [zh, en] of [...SYNONYM_PAIRS, ...CURATED_PAIRS, ...EXTRA_PAIRS, ...BIG_PAIRS]) {
   const key = String(zh || '').trim();
   const value = String(en || '').trim();
   if (!key || !value || SEEN_ZH.has(key)) continue;
@@ -271,7 +298,12 @@ const SORTED = PAIRS.slice().sort((a, b) => b[0].length - a[0].length);
 
 // 颜色 + 物件 的组合规则，处理「红色眼睛」「黑色长裙」这类词典没逐条收录的说法。
 const COLORS = [
-  ['红色', 'red'], ['金色', 'gold'], ['银色', 'silver'], ['白色', 'white'],
+  ['巧克力色', 'brown'], ['咖啡色', 'brown'], ['奶油色', 'cream'], ['玫瑰金', 'rose gold'],
+  ['薄荷色', 'mint'], ['藕荷色', 'lavender'], ['琥珀色', 'amber'], ['橄榄色', 'olive'],
+  ['墨绿色', 'dark green'], ['墨绿', 'dark green'], ['碧色', 'green'], ['翠色', 'green'],
+  ['湖蓝', 'aqua'], ['天蓝', 'light blue'], ['靛蓝', 'indigo'], ['银白', 'silver'],
+  ['雪白', 'white'], ['酒红', 'wine red'], ['桃红', 'pink'], ['米色', 'beige'],
+  ['杏色', 'peach'], ['红色', 'red'], ['金色', 'gold'], ['银色', 'silver'], ['白色', 'white'],
   ['黑色', 'black'], ['蓝色', 'blue'], ['绿色', 'green'], ['紫色', 'purple'],
   ['粉色', 'pink'], ['棕色', 'brown'], ['褐色', 'brown'], ['橙色', 'orange'],
   ['灰色', 'grey'], ['红', 'red'], ['金', 'gold'], ['银', 'silver'],
@@ -388,13 +420,15 @@ export function translateCN(text, options = {}) {
   // 角色名命中后可以顺带补上外观标签（发色/瞳色/服装…），由调用方决定开不开。
   const characters = [];
   if (options.appearance) {
+    // 外观黑名单：用户不想被自动补上的标签（如 huge breasts）。
+    const block = new Set((options.appearanceBlock || []).map((tag) => String(tag || '').toLowerCase()).filter(Boolean));
     for (const token of uniq.slice()) {
       const hit = CHAR_INDEX.get(token.toLowerCase());
       if (!hit) continue;
       characters.push(hit.tag);
       for (const extra of hit.appearance) {
         const key = extra.toLowerCase();
-        if (seen.has(key)) continue;
+        if (seen.has(key) || block.has(key)) continue;
         seen.add(key);
         uniq.push(extra);
       }
