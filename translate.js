@@ -114,6 +114,139 @@ export function llmReady(ctx) {
   return llmOf(ctx) !== undefined;
 }
 
+/* ------------------------------------------------------------------ *
+ * 模型路由：配置只是「首选」，默认跟随 DSH 当前模型
+ * ------------------------------------------------------------------ */
+
+const ROUTE_TTL_MS = 30000;
+/** 宿主既不报告目录、也没有默认模型时的最后兜底（保持旧行为）。 */
+const LEGACY_ROUTE = { provider: 'deepseek-account', model: 'deepseek-flash' };
+let routeMemo = { at: 0, key: '', value: undefined };
+
+function firstString(...values) {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
+function providerIdOf(entry) {
+  if (!entry || typeof entry !== 'object') return '';
+  return firstString(entry.provider, entry.route, entry.id);
+}
+
+function modelIdOf(entry) {
+  if (!entry || typeof entry !== 'object') return '';
+  return firstString(entry.id, entry.model, entry.name);
+}
+
+function providersOf(llm) {
+  try {
+    const list = typeof llm.listProviders === 'function' ? llm.listProviders() : [];
+    return Array.isArray(list) ? list.map(providerIdOf).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+function modelsOf(llm, provider) {
+  try {
+    const list = typeof llm.listModels === 'function' ? llm.listModels(provider) : [];
+    return Array.isArray(list) ? list.map(modelIdOf).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** DSH 当前会话 / 默认模型（settings 命名空间 agent-default-model）。 */
+function sessionRouteOf(ctx) {
+  try {
+    const service = typeof ctx.get === 'function' ? ctx.get('agentDefaultModel') : undefined;
+    const selection = typeof service?.currentSelection === 'function' ? service.currentSelection() : undefined;
+    const provider = firstString(selection?.provider, selection?.route);
+    const model = firstString(selection?.model, selection?.id);
+    return provider && model ? { provider, model } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 选出实际要用的模型通道，优先级：
+ *   1. 配置里写的 provider/model —— **且宿主目录里确实存在**
+ *   2. DSH 当前会话 / 默认模型（账号改名、换通道后自动跟上）
+ *   3. 宿主目录里第一个可用 provider + 它的第一个模型
+ *   4. 目录不可用时退回配置值（老宿主兼容）
+ * 结果缓存 30 秒，免得每次转换都列一遍目录。
+ *
+ * @returns {{ok:boolean, provider:string, model:string, source:'config'|'session'|'fallback'|'config-unverified'|'none', reason:string}}
+ */
+export function resolveRoute(ctx, config, options = {}) {
+  const wantedProvider = String(config?.llmProvider || '').trim();
+  const wantedModel = String(config?.llmModel || '').trim();
+  const key = `${wantedProvider}|${wantedModel}`;
+  const now = Date.now();
+  if (!options.fresh && routeMemo.value && routeMemo.key === key && now - routeMemo.at < ROUTE_TTL_MS) {
+    return routeMemo.value;
+  }
+  const remember = (value) => {
+    routeMemo = { at: now, key, value };
+    return value;
+  };
+
+  const llm = llmOf(ctx);
+  if (!llm) {
+    return remember({ ok: false, provider: '', model: '', source: 'none', reason: '本机没有挂载模型服务（ctx.llm）' });
+  }
+
+  const providers = providersOf(llm);
+  const catalogueKnown = providers.length > 0;
+  const usable = (provider, model) => {
+    if (!catalogueKnown) return true;
+    if (!providers.includes(provider)) return false;
+    const models = modelsOf(llm, provider);
+    return models.length === 0 || models.includes(model);
+  };
+
+  if (wantedProvider && wantedModel && usable(wantedProvider, wantedModel)) {
+    return remember({ ok: true, provider: wantedProvider, model: wantedModel, source: 'config', reason: '' });
+  }
+
+  const session = sessionRouteOf(ctx);
+  if (session && usable(session.provider, session.model)) {
+    return remember({ ok: true, provider: session.provider, model: session.model, source: 'session', reason: '' });
+  }
+
+  if (catalogueKnown) {
+    for (const provider of providers) {
+      const model = modelsOf(llm, provider)[0];
+      if (model) return remember({ ok: true, provider, model, source: 'fallback', reason: '' });
+    }
+  }
+
+  if (wantedProvider && wantedModel) {
+    return remember({ ok: true, provider: wantedProvider, model: wantedModel, source: 'config-unverified', reason: '' });
+  }
+
+  // 宿主什么都不报告（老版本 / 目录接口缺失）时，保留旧的默认通道当最后兜底。
+  if (!catalogueKnown) {
+    return remember({ ok: true, provider: LEGACY_ROUTE.provider, model: LEGACY_ROUTE.model, source: 'guess', reason: '' });
+  }
+
+  return remember({
+    ok: false,
+    provider: '',
+    model: '',
+    source: 'none',
+    reason: '宿主目录里没有可用的模型',
+  });
+}
+
+/** 给 /state 用的只读视图。 */
+export function routeInfo(ctx, config) {
+  return { ...resolveRoute(ctx, config), llmAvailable: llmReady(ctx) };
+}
+
 function clampInt(value, min, max, fallback) {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
@@ -150,15 +283,17 @@ export function normalizeTags(raw) {
 async function dispatch(ctx, config, text, signal, mode) {
   const llm = llmOf(ctx);
   if (!llm) throw new Error('本机没有可用的模型服务（ctx.llm 未挂载）');
-  const provider = String(config.llmProvider || 'deepseek-account');
-  const model = String(config.llmModel || 'deepseek-flash');
+  const route = resolveRoute(ctx, config, { fresh: true });
+  if (!route.ok) throw new Error(`没有可用的模型通道：${route.reason}`);
+  const { provider, model } = route;
   const maxTokens = clampInt(config.llmMaxTokens, 32, 4096, 320);
 
-  // 先关掉思考；模型不支持 off 时退回默认档。
+  // 先关掉思考；只有「模型不接受这个档位」时才退回默认档，其它错误直接上抛。
   let prepared;
   try {
     prepared = await llm.prepareCall({ provider, model, reasoningEffort: 'off', maxTokens }, signal);
-  } catch {
+  } catch (error) {
+    if (!/effort|reasoning/i.test(String(error?.message || ''))) throw error;
     prepared = await llm.prepareCall({ provider, model, maxTokens }, signal);
   }
 

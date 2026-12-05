@@ -1,4 +1,4 @@
-// translate.js / tags.js 单元测试（node test/translate.test.mjs）
+﻿// translate.js 单元测试：模式化提示词、质量标签清理、自动引擎、角色外观、无模型时的回退。
 import {
   systemPromptFor,
   stripQuality,
@@ -72,8 +72,9 @@ const single = await resolveTags(undefined, {}, '龙', 'dict', 'txt2img');
 check('single-character keys are not matched', !single.text.includes('dragon'), single.text);
 
 /* 5. 引擎固定 auto：词典够干净就不叫模型，切不干净才走模型 */
-function fakeCtx(reply) {
+function fakeCtx(reply, extra = {}) {
   const calls = [];
+  const catalog = extra.catalog || [];
   const llm = {
     prepareCall: async (opts) => {
       calls.push({ kind: 'prepare', opts });
@@ -86,8 +87,17 @@ function fakeCtx(reply) {
         },
       };
     },
+    listProviders: () => catalog.map((p) => ({ provider: p.provider, name: p.provider })),
+    listModels: (provider) => {
+      const found = catalog.find((p) => p.provider === provider);
+      return (found ? found.models : []).map((m) => ({ id: m, name: m }));
+    },
   };
-  return { ctx: { get: (name) => (name === 'llm' ? llm : undefined) }, calls };
+  const services = { llm };
+  if (extra.session) {
+    services.agentDefaultModel = { currentSelection: () => extra.session };
+  }
+  return { ctx: { get: (name) => services[name] }, calls };
 }
 
 const clean = fakeCtx('should not be called');
@@ -100,6 +110,32 @@ check('auto falls back to the model when characters are dropped', autoLlm.engine
 check('img2img system prompt is sent', String(dirty.calls[1].options.system).includes('图生图'));
 check('quality tags stripped in img2img output', autoLlm.text === 'red hat, smile', autoLlm.text);
 check('model route comes from config, not the request', dirty.calls[0].opts.provider === 'deepseek-account' && dirty.calls[0].opts.model === 'deepseek-flash', dirty.calls[0].opts);
+
+/* 6. 模型通道路由：配置失效时跟随 DSH 当前模型，再退到目录里的可用通道 */
+const cat = [
+  { provider: 'deepseek-account', models: ['deepseek-flash', 'deepseek-chat'] },
+  { provider: 'openai-main', models: ['gpt-5-mini'] },
+];
+
+const stale = fakeCtx('smile', { catalog: cat, session: { provider: 'openai-main', model: 'gpt-5-mini' } });
+await resolveTags(stale.ctx, { llmProvider: 'gone-channel', llmModel: 'x' }, '把帽子改成绿色', 'llm', 'img2img');
+check(
+  'stale configured provider falls back to the session model',
+  stale.calls[0].opts.provider === 'openai-main' && stale.calls[0].opts.model === 'gpt-5-mini',
+  stale.calls[0].opts,
+);
+
+const noSession = fakeCtx('smile', { catalog: cat });
+await resolveTags(noSession.ctx, { llmProvider: 'gone-channel', llmModel: 'x' }, '把帽子改成紫色', 'llm', 'img2img');
+check('without a session model the first catalog entry is used', noSession.calls[0].opts.provider === 'deepseek-account', noSession.calls[0].opts);
+
+const validCfg = fakeCtx('smile', { catalog: cat, session: { provider: 'openai-main', model: 'gpt-5-mini' } });
+await resolveTags(validCfg.ctx, { llmProvider: 'deepseek-account', llmModel: 'deepseek-chat' }, '把帽子改成金色', 'llm', 'img2img');
+check('a configured route that exists wins over the session model', validCfg.calls[0].opts.model === 'deepseek-chat', validCfg.calls[0].opts);
+
+const emptyCat = fakeCtx('x', { catalog: [{ provider: 'p-empty', models: [] }] });
+const emptyOut = await resolveTags(emptyCat.ctx, {}, '把帽子改成白色', 'llm', 'img2img');
+check('host with an empty catalog reports no route', emptyCat.calls.length === 0 && emptyOut.engine === 'dict', emptyOut.llmError);
 
 const full = fakeCtx('1girl, blonde hair, masterpiece');
 const txtOut = await llmTags(full.ctx, {}, '一个没收录的说法XY', 'txt2img');

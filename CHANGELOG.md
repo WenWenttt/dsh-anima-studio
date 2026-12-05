@@ -2,6 +2,19 @@
 
 版本号跟随 `package.json`。日期为本地时间。
 
+## 1.12.0
+
+- **中文转换的模型通道改为「跟随 DSH 当前模型」**。原来写死 `deepseek-account / deepseek-flash`，账号改名或换通道后会一直失败。现在按顺序解析：
+  1. 配置里写的 `llmProvider / llmModel`——**但必须存在于宿主目录**（`ctx.llm.listProviders/listModels`）
+  2. `agentDefaultModel.currentSelection()`，即 DSH 当前会话 / 默认模型
+  3. 宿主目录里第一个可用的 provider + 它的第一个模型
+  4. 目录接口缺失时退回旧默认（兼容老宿主）
+  结果缓存 30 秒，不会每次转换都列一遍目录
+- 「中文 → 标签」旁边的 `?` 现在会写明**实际用的是哪条通道**（配置 / 跟随当前模型 / 自动选中 / 不可用）
+- `llmProvider`、`llmModel` 默认值改为空（= 跟随）；`/state` 新增 `llmProvider / llmRouteSource / llmRouteReason` 便于排查
+- 只有「模型不接受 reasoningEffort」时才降档重试，其它错误直接报出来，不再吞掉失败原因
+- 提示气泡的多行文字改为按行渲染（Hint / Tip），「中文 → 标签」旁那条带通道说明的长提示不再叠字
+
 ## 1.11.2
 
 - **修复：图生图 / 蒙版重绘 / ControlNet 在提示词为空时无法生成**。此前进制条件写成了「任何模式都必须有画面描述」，导致只选参考图、不写提示词时按钮灰着、点了没反应。现在只有文生图强制要求描述，其余模式允许留空（画面由参考图决定）；服务端 `/generate` 与对话工具 `anima_generate_image` 的校验同步放宽

@@ -237,6 +237,7 @@ window.__ModuleLoader__.load({
 .as-hint:focus-visible { outline:none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-accent, #4a7dff) 20%, transparent); }
 .as-tip { position:fixed; z-index:10070; box-sizing:border-box; max-width:286px; padding:8px 11px; border-radius:10px; text-align:left; font-size:12px; font-weight:400; line-height:1.62; letter-spacing:0; white-space:normal; color: var(--dsw-alias-text-primary, light-dark(#1b1b1f,#e9e9ec)); background: var(--dsw-alias-bg-primary, light-dark(#ffffff,#1b1b21)); border:1px solid var(--dsw-alias-border, light-dark(#e2e2e8,#34343c)); box-shadow: 0 18px 40px -16px #0000004d, 0 2px 8px -4px #00000024; animation: as-tip-in .13s ease-out; pointer-events:none; }
 .as-tip b { font-weight:600; }
+.as-tip .as-tip-line + .as-tip-line { margin-top:6px; }
 .as-tip-arrow { position:absolute; width:8px; height:8px; background-color: inherit; border:1px solid var(--dsw-alias-border, light-dark(#e2e2e8,#34343c)); transform: rotate(45deg); }
 .as-tip-arrow.below { bottom:-5px; border-top:none; border-left:none; }
 .as-tip-arrow.above { top:-5px; border-bottom:none; border-right:none; }
@@ -535,7 +536,10 @@ window.__ModuleLoader__.load({
                 ? { left: geo.left, top: geo.top }
                 : { left: 0, top: 0, visibility: 'hidden' },
             },
-            text,
+            String(text)
+              .split(/\n+/)
+              .filter((line) => line.trim() !== '')
+              .map((line, i) => h('div', { key: i, className: 'as-tip-line' }, line)),
             h('span', {
               className: 'as-tip-arrow ' + (geo && geo.above ? 'below' : 'above'),
               style: { left: (geo ? geo.arrow : 14) - 4 },
@@ -672,7 +676,10 @@ window.__ModuleLoader__.load({
               role: 'tooltip',
               style: geo ? { left: geo.left, top: geo.top } : { left: 0, top: 0, visibility: 'hidden' },
             },
-            text,
+            String(text)
+              .split(/\n+/)
+              .filter((line) => line.trim() !== '')
+              .map((line, i) => h('div', { key: i, className: 'as-tip-line' }, line)),
             h('span', {
               className: 'as-tip-arrow ' + (geo && geo.above ? 'below' : 'above'),
               style: { left: (geo ? geo.arrow : 14) - 4 },
@@ -2234,7 +2241,17 @@ window.__ModuleLoader__.load({
                     { style: { display: 'flex', alignItems: 'center', gap: 8 } },
                     h(Hint, {
                       text:
-                        '中文先过离线词库（3700+ 映射、507 角色）；词库切不干净的句子才会交给 DSH 模型。英文标签原样保留，已经全是英文时不会调用模型。',
+                        '中文先过离线词库（3700+ 映射、507 角色）；词库切不干净的句子才会交给 DSH 模型。英文标签原样保留，已经全是英文时不会调用模型。\n\n转换通道：' +
+                        (state?.llmReady
+                          ? `${state.llmProvider || '?'} / ${state.llmModel || '?'}` +
+                            (state.llmRouteSource === 'session'
+                              ? '（跟随 DSH 当前模型）'
+                              : state.llmRouteSource === 'fallback'
+                                ? '（自动选中的可用通道）'
+                                : state.llmRouteSource === 'config'
+                                  ? '（配置里指定的通道）'
+                                  : '（配置值，宿主未报告目录）')
+                          : `没有可用模型：${state?.llmRouteReason || 'DSH 未挂载模型服务'}，当前只能用离线词库`),
                     }),
                     h(
                       'button',

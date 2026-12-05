@@ -4,7 +4,7 @@ import { mkdir, readdir, readFile, writeFile, rm, rename } from 'node:fs/promise
 import { spawn } from 'node:child_process';
 import { hasChinese, DICTIONARY_SIZE, CHARACTER_COUNT, PRESET_COUNT } from './tags.js';
 import { PRESETS as TAG_PRESETS, ARTISTS as TAG_ARTISTS, NEGATIVES as TAG_NEGATIVES } from './tagdata.js';
-import { resolveTags, pickEngine, pickMode, llmReady, TAGS_SYSTEM_PROMPT } from './translate.js';
+import { resolveTags, pickEngine, pickMode, llmReady, routeInfo, TAGS_SYSTEM_PROMPT } from './translate.js';
 import { resolveSetup, buildPlan, probeCheckpoint, startDownload, downloadState, cancelDownload } from './setup.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -28,8 +28,8 @@ export const Config = z.object({
   modelSource: z.string().default('auto'),
   defaultLoras: z.string().default(''),
   // 中文 → 标签的模型路线：默认走本机已登录的 deepseek 账号通道。
-  llmProvider: z.string().default('deepseek-account'),
-  llmModel: z.string().default('deepseek-flash'),
+  llmProvider: z.string().default(''),
+  llmModel: z.string().default(''),
   llmTimeoutMs: z.number().default(30000),
   llmMaxTokens: z.number().default(320),
   llmSystemPrompt: z.string().default(TAGS_SYSTEM_PROMPT),
@@ -1058,6 +1058,7 @@ function registerRoutes(ctx, config) {
 
               if (route === 'state' && req.method === 'GET') {
                 const health = await cachedHealth(config);
+                const llmRoute = routeInfo(ctx, config);
                 return json(200, {
                   ...health,
                   baseURL: config.baseURL,
@@ -1071,8 +1072,11 @@ function registerRoutes(ctx, config) {
                   dictionarySize: DICTIONARY_SIZE,
                   characterCount: CHARACTER_COUNT,
                   presetCount: PRESET_COUNT,
-                  llmReady: llmReady(ctx),
-                  llmModel: config.llmModel,
+                  llmReady: llmRoute.ok,
+                  llmModel: llmRoute.model,
+                  llmProvider: llmRoute.provider,
+                  llmRouteSource: llmRoute.source,
+                  llmRouteReason: llmRoute.reason,
                   defaultLoras: parseDefaultLoras(config.defaultLoras),
                   defaults: { width: 832, height: 1216, steps: 28, cfg: 5, sampler: 'euler_ancestral', scheduler: 'normal', batch: 1 },
                 });
@@ -1243,8 +1247,8 @@ export function apply(ctx, config) {
     modelUrl: typeof config?.modelUrl === 'string' ? config.modelUrl : '',
     modelSource: config?.modelSource || 'auto',
     defaultLoras: typeof config?.defaultLoras === 'string' ? config.defaultLoras : '',
-    llmProvider: config?.llmProvider || 'deepseek-account',
-    llmModel: config?.llmModel || 'deepseek-flash',
+    llmProvider: String(config?.llmProvider || '').trim(),
+    llmModel: String(config?.llmModel || '').trim(),
     llmTimeoutMs: Number(config?.llmTimeoutMs) > 0 ? Number(config.llmTimeoutMs) : 30000,
     llmMaxTokens: Number(config?.llmMaxTokens) > 0 ? Number(config.llmMaxTokens) : 320,
     llmSystemPrompt: typeof config?.llmSystemPrompt === 'string' && config.llmSystemPrompt.trim()

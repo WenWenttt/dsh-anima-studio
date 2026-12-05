@@ -127,6 +127,7 @@ Animagine 是 SDXL 架构，文本编码器是英文 CLIP，中文会被切成�
 - 直接点「生成图片」也会自动转换：只要检测到汉字，先转成标签再提交，文本框里会显示转换结果和用了哪个引擎
 - 已经是英文的部分原样保留，中英混写没问题
 - 模型失败（没登录、超时、通道不支持）会自动退回词典结果，并在提示里写清失败原因
+- **转换通道跟随 DSH 当前模型**：优先用配置里指定且确实存在的通道，其次用当前会话 / 默认模型（`agentDefaultModel`），再次用宿主目录里第一个可用模型；点按钮旁的 `?` 能看到这次实际用的是哪条
 
 #### 离线词库（tagdata.js）
 
@@ -264,7 +265,7 @@ upper body, outdoors, masterpiece, high score, great score, absurdres
 | `modelSource` | `auto` | 模型下载源：`hf` / `mirror` / `auto`（先官方后镜像） |
 | `modelUrl` | 空 | 自定义模型直链（留空用内置地址） |
 | `defaultLoras` | 空 | 默认 LoRA，如 `stabilizer.safetensors:0.8` |
-| `llmProvider` / `llmModel` | `deepseek-account` / `deepseek-flash` | 中文转换兜底用的模型通道 |
+| `llmProvider` / `llmModel` | 空（跟随） | 中文转换用的模型通道。留空 = 跟随 DSH 当前模型；填了也要存在于宿主目录，否则自动回落 |
 | `llmTimeoutMs` / `llmMaxTokens` | `30000` / `320` | 模型转换的超时与长度 |
 | `llmSystemPrompt` | 内置 | 想换转换风格时整段替换（模式规则仍会追加） |
 
