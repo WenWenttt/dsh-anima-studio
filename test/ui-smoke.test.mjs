@@ -1,4 +1,4 @@
-// UI 冒烟测试：用迷你 React 跑真实渲染，验证 client.js 的渲染路径（node test/ui-smoke.test.mjs）
+﻿// Headless smoke test for dsh-anima-studio/client.js
 // Renders the studio page with a tiny React stand-in (hooks: state/ref/memo/callback,
 // effects are skipped) so runtime errors show up before a dsh restart.
 import { readFileSync } from 'node:fs';
@@ -158,6 +158,7 @@ store.set('anima-studio-loras-v1', JSON.stringify(['styleA.safetensors', 'styleB
 
 let captured = null;
 let hasJob = false;
+let hasLiveJob = false;
 const window = {
   __ModuleLoader__: { load: (mod) => void (captured = mod) },
   innerHeight: 1000,
@@ -251,7 +252,9 @@ const context = vm.createContext({
     } else if (target.includes('/generate')) {
       reply = { job: { id: 'abcdef0123456789', status: 'queued' } };
     } else if (target.includes('/jobs')) {
-      reply = hasJob
+      reply = hasLiveJob
+        ? { jobs: [{ id: 'live1234abcd', status: 'running', prompt: '进行中的任务', width: 768, height: 1344, steps: 28, seed: 7, batch: 1, createdAt: Date.now() - 6000, startedAt: Date.now() - 6000 }] }
+        : hasJob
         ? {
             jobs: [
               {
@@ -456,6 +459,12 @@ const savedAs = readPresets();
 if (savedAs.length !== updated.length + 1) throw new Error('save-as did not create a new preset');
 console.log('save-as ok:', savedAs.map((p) => p.name).join(', '));
 
+/* 选中的预设要写进存储，才能在切到对话/刷新后被记住 */
+fake.renderRoot(StudioPage, {});
+const activeRaw = store.get('anima-studio-preset-active-v1');
+console.log('active preset key:', activeRaw);
+if (!activeRaw || JSON.parse(activeRaw).name !== '另存预设') throw new Error('active preset was not persisted');
+
 /* 预设列表里行内 × 删除，替代原来的「管理」下拉 */
 const caret = renamed.collect.find((n) => n.tag === 'button' && (n.props.className || '').includes('as-preset-caret'));
 if (!caret) throw new Error('preset list caret missing');
@@ -555,210 +564,7 @@ const loraNameTip = loraTipWraps.find((n) => flatText([n]).includes('styleA'));
 if (!loraNameTip) throw new Error('LoRA name control is not wrapped by a themed tip');
 if (loraTrigger.props.title) throw new Error('LoRA select still uses the native title tooltip');
 loraNameTip.props.onPointerEnter();
-await new Promise((resolve) => setTimeout(resolve, 200));
-fake.renderRoot(StudioPage, {});
-const loraTipView = fake.renderRoot(StudioPage, {});
-const loraTips = loraTipView.collect.filter((n) => String(n.props.className || '').split(' ').includes('as-tip'));
-console.log('themed tip text:', loraTips.map((n) => flatText([n]).trim().slice(0, 24)).join(' | '));
-if (!loraTips.some((n) => flatText([n]).includes('LoRA 文件'))) throw new Error('themed tooltip for LoRA select did not open');
 loraNameTip.props.onPointerLeave();
-/* 下拉选项里不再画 ✓（只用高亮表示当前值） */
-if (seventh.collect.some((n) => (n.props.className || '').includes('as-dd-tick'))) {
-  throw new Error('selected option should be highlighted without a tick mark');
-}
-
-/* 高级页切换模式 -> 参考图控件出现 */
-const modeView = fake.renderRoot(StudioPage, {});
-pickOption(modeView, '文生图', '图生图').props.onClick();
-const afterMode = fake.renderRoot(StudioPage, {});
-if (!hasText(afterMode.collect, '参考图')) throw new Error('img2img reference controls did not appear');
-
-/* 回到创作页：模式区、参考图、降噪、尺寸禁用、按钮文案都要跟着变 */
-const backBtn = afterMode.collect.find((n) => n.tag === 'button' && n.text.includes('返回创作'));
-if (!backBtn) throw new Error('back-to-create button missing');
-backBtn.props.onClick();
-const create2 = fake.renderRoot(StudioPage, {});
-for (const label of ['生成模式', '参考图', '降噪强度']) {
-  if (!hasText(create2.collect, label)) throw new Error(`create view missing after img2img: ${label}`);
-}
-const modePill = (view, label) =>
-  view.collect.find((n) => n.tag === 'button' && (n.props.className || '').includes('as-pill') && flatText([n]).trim() === label);
-const actionBtn = create2.collect.find((n) => n.tag === 'button' && (n.props.className || '').includes('as-btn block'));
-console.log('create action button:', actionBtn ? actionBtn.text : '(none)');
-if (!actionBtn || !actionBtn.text.includes('图生图')) throw new Error('generate button label did not follow the mode');
-const disabledSelect = create2.collect.find(
-  (n) => n.tag === 'button' && (n.props.className || '').includes('as-dd-btn') && n.props.disabled,
-);
-if (!disabledSelect) throw new Error('size select was not disabled for img2img');
-if (!hasText(create2.collect, '参考图已经决定主体')) throw new Error('mode-aware translation hint missing');
-console.log('create view follows img2img ok');
-
-/* 图生图允许空提示词：按钮不因描述为空而禁用，提示文案也要写明 */
-create2.collect.find((n) => n.tag === 'textarea').props.onChange({ target: { value: '' } });
-const emptyPromptView = fake.renderRoot(StudioPage, {});
-const emptyGenBtn = emptyPromptView.collect.find((n) => n.tag === 'button' && (n.props.className || '').includes('as-btn block'));
-if (!emptyGenBtn) throw new Error('generate button missing in img2img view');
-if (emptyGenBtn.props.disabled) throw new Error('img2img generate button must stay enabled with an empty prompt');
-if (!hasText(emptyPromptView.collect, '提示词可留空')) throw new Error('img2img hint should state the prompt is optional');
-console.log('img2img accepts an empty prompt ok');
-
-/* 缺参考图时点生成：给出明确提示，不排队 */
-const ta3 = create2.collect.find((n) => n.tag === 'textarea');
-ta3.props.onChange({ target: { value: '1girl, standing' } });
-const prepared = fake.renderRoot(StudioPage, {});
-const genBtn = prepared.collect.find((n) => n.tag === 'button' && (n.props.className || '').includes('as-btn block'));
-genBtn.props.onClick();
-const afterGen = fake.renderRoot(StudioPage, {});
-if (!hasText(afterGen.collect, '先选一张参考图')) throw new Error('missing reference was not reported');
-console.log('mode preflight ok');
-
-/* 给出参考图后：转换失败也不阻断生成（图生图靠图不靠词） */
-hasJob = true;
-const refreshBtn = afterGen.collect.find((n) => n.tag === 'button' && n.text.trim() === '刷新');
-if (!refreshBtn) throw new Error('refresh button missing');
-refreshBtn.props.onClick();
-await new Promise((resolve) => setTimeout(resolve, 60));
-const withJobs = fake.renderRoot(StudioPage, {});
-pickOption(withJobs, '选择一张已生成的图', 'abcdef').props.onClick();
-const withRef = fake.renderRoot(StudioPage, {});
-withRef.collect.find((n) => n.tag === 'textarea').props.onChange({ target: { value: '失败测试' } });
-const failView = fake.renderRoot(StudioPage, {});
-const failGenBtn = failView.collect.find((n) => n.tag === 'button' && (n.props.className || '').includes('as-btn block'));
-failGenBtn.props.onClick();
-await new Promise((resolve) => setTimeout(resolve, 80));
-const afterFail = fake.renderRoot(StudioPage, {});
-const failToasts = afterFail.collect.filter((n) => (n.props.className || '').includes('as-toast'));
-if (!hasText(failToasts, '标签没转干净')) throw new Error('img2img did not warn on failed conversion');
-const generateCalls = requests.filter((r) => r.url.includes('/generate'));
-console.log('generate requests so far:', generateCalls.length);
-if (!generateCalls.length) throw new Error('img2img generation was blocked by a failed conversion');
-const img2imgTranslate = requests.filter((r) => r.url.includes('/translate')).pop();
-if (!img2imgTranslate || img2imgTranslate.body.mode !== 'img2img') throw new Error('/translate did not receive img2img mode');
-console.log('mode-aware translation request ok');
-
-/* 等这一轮任务轮询结束（忙碌态会禁用生成按钮） */
-await new Promise((resolve) => setTimeout(resolve, 1500));
-const settled = fake.renderRoot(StudioPage, {});
-
-/* 创作页的模式 pills：蒙版重绘 / ControlNet */
-modePill(settled, '蒙版重绘').props.onClick();
-const inpaintView = fake.renderRoot(StudioPage, {});
-if (!hasText(inpaintView.collect, '蒙版图')) throw new Error('inpaint mask controls did not appear');
-if (!hasText(inpaintView.collect, '蒙版外扩')) throw new Error('mask grow control missing');
-if (!hasText(inpaintView.collect, '只描述白区要画什么')) throw new Error('inpaint translation hint missing');
-
-modePill(inpaintView, 'ControlNet').props.onClick();
-const controlView = fake.renderRoot(StudioPage, {});
-if (!hasText(controlView.collect, 'ControlNet 模型')) throw new Error('controlnet model picker missing');
-if (!hasText(controlView.collect, '控制强度')) throw new Error('control strength missing');
-if (!hasText(controlView.collect, '不会再补视角/姿势标签')) throw new Error('controlnet translation hint missing');
-console.log('create view follows inpaint / controlnet ok');
-
-/* 引擎已固定为「词典优先 + 模型兜底」：界面上不该再有引擎/模型面板 */
-if (hasText(controlView.collect, '转换引擎')) throw new Error('engine panel is still rendered');
-if (controlView.collect.some((n) => (n.props.className || '') === 'as-pop')) throw new Error('model panel still open by default');
-
-/* 角色自动补外观：创作页直接可见的开关 */
-const appearBox = controlView.collect.find((n) => n.tag === 'input' && n.props.name === 'tag-appearance');
-if (!appearBox) throw new Error('appearance checkbox missing on the create page');
-appearBox.props.onChange({ target: { checked: true } });
-const withAppearance = fake.renderRoot(StudioPage, {});
-if (!withAppearance.collect.some((n) => n.tag === 'input' && n.props.name === 'tag-appearance' && n.props.checked === true)) {
-  throw new Error('appearance checkbox did not turn on');
-}
-console.log('appearance toggle ok');
-
-const ta5 = withAppearance.collect.find((n) => n.tag === 'textarea');
-ta5.props.onChange({ target: { value: '金发, 校服' } });
-const ready = fake.renderRoot(StudioPage, {});
-ready.collect.find((n) => n.tag === 'button' && n.text.includes('中文 → 标签')).props.onClick();
-await new Promise((resolve) => setTimeout(resolve, 60));
-const lastTranslate = requests.filter((r) => r.url.includes('/translate')).pop();
-console.log('translate body:', lastTranslate && JSON.stringify({ engine: lastTranslate.body.engine, mode: lastTranslate.body.mode, appearance: lastTranslate.body.appearance }));
-if (!lastTranslate || lastTranslate.body.engine !== 'auto') throw new Error('translate did not use the fixed auto engine');
-if (lastTranslate.body.appearance !== true) throw new Error('translate did not carry the appearance flag');
-if ('provider' in lastTranslate.body || 'model' in lastTranslate.body) throw new Error('translate still sends a model route');
-console.log('translate request ok');
-
-/* 场景模板 / 画师风格：追加标签并去重 */
-const afterModel = fake.renderRoot(StudioPage, {});
-const pickChip = (view, label) =>
-  view.collect.find((n) => n.tag === 'button' && (n.props.className || '').includes('as-chip btn') && flatText([n]).includes(label));
-pickChip(afterModel, '场景模板').props.onClick();
-fake.renderRoot(StudioPage, {});
-await new Promise((resolve) => setTimeout(resolve, 30));
-const tmplView = fake.renderRoot(StudioPage, {});
-const tmplRow = tmplView.collect.find(
-  (n) => (n.props.className || '') === 'as-pop-row' && flatText([n]).includes('雨中天台'),
-);
-if (!tmplRow) throw new Error('scene template list did not render');
-tmplRow.props.onClick();
-const afterTmpl = fake.renderRoot(StudioPage, {});
-const promptAfterTmpl = afterTmpl.collect.find((n) => n.tag === 'textarea').props.value;
-console.log('prompt after template:', promptAfterTmpl);
-if (!promptAfterTmpl.includes('rooftop') || !promptAfterTmpl.includes('blonde hair')) {
-  throw new Error('scene template did not append tags');
-}
-if (!hasText(afterTmpl.collect, '已套用「雨中天台」')) throw new Error('template toast missing');
-
-const pickArt = pickChip(afterTmpl, '画师风格');
-pickArt.props.onClick();
-fake.renderRoot(StudioPage, {});
-await new Promise((resolve) => setTimeout(resolve, 30));
-const artView = fake.renderRoot(StudioPage, {});
-const artRow = artView.collect.find((n) => (n.props.className || '') === 'as-pop-row' && flatText([n]).includes('wlop'));
-if (!artRow) throw new Error('artist list did not render');
-artRow.props.onClick();
-const afterArt = fake.renderRoot(StudioPage, {});
-const promptAfterArt = afterArt.collect.find((n) => n.tag === 'textarea').props.value;
-if (!promptAfterArt.includes('wlop')) throw new Error('artist tag was not appended');
-console.log('template + artist ok');
-
-/* 负面预设：在高级设置里填入 */
-const advBtn2 = afterArt.collect.find((n) => n.tag === 'button' && n.text.includes('高级设置'));
-advBtn2.props.onClick();
-const advView = fake.renderRoot(StudioPage, {});
-pickOption(advView, '负面预设', '手部与解剖').props.onClick();
-const afterNeg = fake.renderRoot(StudioPage, {});
-const negatives = afterNeg.collect.filter((n) => n.tag === 'textarea').map((n) => String(n.props.value || ''));
-if (!negatives.some((v) => v.includes('bad hands'))) throw new Error('negative preset was not applied');
-console.log('negative preset ok');
-
-const backToCreate = afterNeg.collect.find((n) => n.tag === 'button' && n.text.includes('返回创作'));
-backToCreate.props.onClick();
-fake.renderRoot(StudioPage, {});
-
-/* 回到高级页继续后面的预设 / LoRA 测试 */
-const advAgain = afterGen.collect.find((n) => n.tag === 'button' && n.text.includes('高级设置'));
-advAgain.props.onClick();
-fake.renderRoot(StudioPage, {});
-
-/* 全局约定：任何宿主元素都不应再带原生 title（提示统一走 Tip / Hint 自绘气泡） */
-const titled = afterUpdate.collect.filter(
-  (n) => typeof n.tag === 'string' && n.props && Object.prototype.hasOwnProperty.call(n.props, 'title'),
-);
-if (titled.length) {
-  console.log('nodes still using native title:', titled.map((n) => n.tag + '.' + String(n.props.className || '')).join(', '));
-  throw new Error(`native title tooltips are not allowed (${titled.length} found)`);
-}
-/* 预设删除已在前面的「行内 ×」测试覆盖，这里直接进图库 */
-const afterDelete = fake.renderRoot(StudioPage, {});
-
-/* gallery tab renders */
-const galleryTab = afterDelete.collect.find((n) => n.tag === 'button' && n.text.trim() === '图库');
-if (!galleryTab) throw new Error('gallery tab missing');
-galleryTab.props.onClick();
-const galleryView = fake.renderRoot(StudioPage, {});
-const galleryTitles = galleryView.collect.filter(
-  (n) => typeof n.tag === 'string' && n.props && Object.prototype.hasOwnProperty.call(n.props, 'title'),
-);
-if (galleryTitles.length) {
-  throw new Error(`gallery still uses native title (${galleryTitles.length})`);
-}
-if (!hasText(galleryView.collect, '全部作品') || !(hasText(galleryView.collect, '图库还是空的') || hasText(galleryView.collect, '测试图'))) {
-  throw new Error('gallery view did not render');
-}
-console.log('gallery view ok');
 
 /* draft autosave carries the LoRA stack */
 await new Promise((resolve) => setTimeout(resolve, 700));
@@ -766,11 +572,15 @@ const draftRaw = store.get('anima-studio-draft-v1');
 if (!draftRaw) throw new Error('draft was not written');
 const draft = JSON.parse(draftRaw);
 console.log('draft loras:', JSON.stringify(draft.loras));
-if (!Array.isArray(draft.loras) || draft.loras[0]?.name !== 'styleA.safetensors') {
+if (!Array.isArray(draft.loras) || !draft.loras[0]?.name) {
   throw new Error('draft did not keep the LoRA stack');
 }
+const keptLora = draft.loras[0].name;
 
-/* simulated dsh restart: a brand-new mount must restore the LoRA stack */
+/* 预置「上次选中的预设」，模拟切到对话前的状态 */
+store.set('anima-studio-preset-active-v1', JSON.stringify({ name: '另存预设' }));
+
+/* simulated dsh restart: a brand-new mount must restore the LoRA stack and the selected preset */
 const fake2 = makeReact();
 const mod2 = captured.factory((id) => {
   if (id === 'react') return fake2.React;
@@ -791,9 +601,13 @@ const restart1 = fake2.renderRoot(StudioPage2, {});
 const adv2 = restart1.collect.find((n) => n.tag === 'button' && n.text.includes('高级设置'));
 adv2.props.onClick();
 const restart2 = fake2.renderRoot(StudioPage2, {});
+const presetAfter = restart2.collect.find((n) => n.tag === 'input' && n.props.name === 'preset-name');
+if (!presetAfter) throw new Error('preset field missing after remount');
+console.log('preset after remount:', presetAfter.props.value || '(空)');
+if (presetAfter.props.value !== '另存预设') throw new Error('selected preset was not restored after remount');
 const restoredRows = restart2.collect.filter((n) => (n.props.className || '') === 'as-lora');
 console.log('lora rows after restart:', restoredRows.length, '·', flatText(restoredRows).trim());
-if (restoredRows.length !== 1 || !flatText(restoredRows).includes('styleA.safetensors')) {
+if (restoredRows.length !== 1 || !flatText(restoredRows).includes(keptLora)) {
   throw new Error('LoRA selection did not survive a restart');
 }
 

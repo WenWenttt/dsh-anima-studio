@@ -7,6 +7,8 @@ window.__ModuleLoader__.load({
 
     const API = '/api/anima-studio';
     const PRESET_KEY = 'anima-studio-presets-v1';
+    /** 记住「当前选中的预设」，插件卸载/切到对话后回来仍然显示。 */
+    const PRESET_ACTIVE_KEY = 'anima-studio-preset-active-v1';
     const DRAFT_KEY = 'anima-studio-draft-v1';
     const LORA_CACHE_KEY = 'anima-studio-loras-v1';
     const TOAST_MS = 5000;
@@ -31,8 +33,8 @@ window.__ModuleLoader__.load({
 
     const MODE_HINT = {
       txt2img: '文生图：只按提示词和尺寸出图',
-      img2img: '图生图：拿一张图当底，按降噪强度重画（提示词可留空）',
-      inpaint: '蒙版重绘：参考图上涂白的地方重画，其余保留（提示词可留空，只描述白区内容）',
+      img2img: '图生图：拿一张图当底，按降噪强度重画（提示词可留空，留空会沿用参考图的提示词）',
+      inpaint: '蒙版重绘：参考图上涂白的地方重画，其余保留（提示词可留空，留空会沿用参考图的提示词）',
       controlnet: 'ControlNet：用一张图约束构图，再按提示词重画（提示词可留空）',
     };
 
@@ -49,7 +51,7 @@ window.__ModuleLoader__.load({
       { value: 'base', label: '通用画质 + 解剖' },
       { value: 'hands', label: '手部与解剖' },
       { value: 'text', label: '文字 / 水印' },
-      { value: 'all', label: '词库全部负面' },
+      { value: 'all', label: '词库全部负面', hint: '含 nsfw 类', danger: true },
     ];
 
     const NEGATIVE_TEXT = {
@@ -153,6 +155,11 @@ window.__ModuleLoader__.load({
       } catch {
         return false;
       }
+    }
+
+    function loadActivePreset() {
+      const saved = readStored(PRESET_ACTIVE_KEY);
+      return saved && typeof saved === 'object' && typeof saved.name === 'string' ? saved.name : '';
     }
 
     function loadDraftForm() {
@@ -1319,8 +1326,8 @@ window.__ModuleLoader__.load({
         const parsed = readStored(PRESET_KEY);
         return Array.isArray(parsed) ? parsed.filter((p) => p && typeof p.name === 'string' && p.form) : [];
       });
-      const [presetName, setPresetName] = useState('');
-      const [selectedPreset, setSelectedPreset] = useState('');
+      const [presetName, setPresetName] = useState(loadActivePreset);
+      const [selectedPreset, setSelectedPreset] = useState(loadActivePreset);
       const [library, setLibrary] = useState(null);
 
       /* ---- 环境准备（ComfyUI / 模型） ---- */
@@ -1622,6 +1629,21 @@ window.__ModuleLoader__.load({
         }
       }, []);
 
+      // 断点续接：插件被卸载（切到对话、切标签页）再回来时，组件状态是全新的，
+      // 但服务端的任务还在跑。挂载后第一次拿到任务列表时，若还有 queued/running 就接管它。
+      const adoptedRef = useRef(false);
+      useEffect(() => {
+        if (adoptedRef.current || !jobs.length) return;
+        adoptedRef.current = true;
+        const live = jobs.find((j) => j.status === 'queued' || j.status === 'running');
+        if (!live) return;
+        setCurrent(live);
+        setBusy(true);
+        const startedAt = Number(live.startedAt || live.createdAt) || Date.now();
+        setElapsed(Math.max(0, Math.round((Date.now() - startedAt) / 1000)));
+        notify('已接上正在进行的生成任务');
+      }, [jobs]);
+
       useEffect(() => {
         refreshState();
         refreshJobs();
@@ -1660,10 +1682,24 @@ window.__ModuleLoader__.load({
         return () => clearTimeout(timer);
       }, [form]);
 
+      // 当前选中的预设也要活过卸载：切到对话/刷新后回来仍显示「莉格露」。
+      useEffect(() => {
+        writeStored(PRESET_ACTIVE_KEY, selectedPreset ? { name: selectedPreset } : null);
+      }, [selectedPreset]);
+
+      // 预设被删掉（或换了浏览器存储）时，不要让界面挂着一个不存在的名字。
+      useEffect(() => {
+        if (!selectedPreset) return;
+        if (presets.some((p) => p.name === selectedPreset)) return;
+        setSelectedPreset('');
+        setPresetName('');
+      }, [presets, selectedPreset]);
+
       useEffect(() => {
         if (!busy || !current) return undefined;
-        const started = Date.now();
-        const timer = setInterval(() => setElapsed(Math.round((Date.now() - started) / 1000)), 1000);
+        const startedAt = Number(current.startedAt || current.createdAt) || Date.now();
+        const timer = setInterval(() => setElapsed(Math.max(0, Math.round((Date.now() - startedAt) / 1000))), 1000);
+        setElapsed(Math.max(0, Math.round((Date.now() - startedAt) / 1000)));
         let cancelled = false;
         const poll = async () => {
           try {
@@ -1762,6 +1798,15 @@ window.__ModuleLoader__.load({
         setBusy(true);
         setElapsed(0);
         let prompt = form.prompt;
+        // 提示词为空时，图生图会把画面拉向模型的「平均值」（内容会明显漂移，比如 SFW/NSFW 互换）。
+        // 参考图来自图库时，直接沿用那张图原本的提示词。
+        if (!prompt.trim() && (form.mode === 'img2img' || form.mode === 'inpaint') && form.refSource === 'gallery' && form.refJobId) {
+          const refJob = jobs.find((j) => j.id === form.refJobId);
+          if (refJob && refJob.prompt && refJob.prompt.trim()) {
+            prompt = refJob.prompt;
+            notify('提示词为空：已沿用参考图的提示词');
+          }
+        }
         if (/[\u4e00-\u9fff]/.test(prompt)) {
           const converted = await toTags(prompt);
           if (converted) {
@@ -2620,7 +2665,7 @@ window.__ModuleLoader__.load({
                 h(Select, {
                   value: '',
                   placeholder: '负面预设（点一下替换下面的内容）',
-                  options: NEGATIVE_BUNDLES.map((b) => ({ value: b.value, label: b.label })),
+                  options: NEGATIVE_BUNDLES.map((b) => ({ value: b.value, label: b.label, hint: b.hint, danger: b.danger })),
                   onChange: (v) => {
                     if (!v) return;
                     if (v === '__clear__') {
@@ -2635,7 +2680,7 @@ window.__ModuleLoader__.load({
                         return;
                       }
                       patch({ negative: all.join(', ') });
-                      notify(`已填入词库全部 ${all.length} 条负面标签`);
+                      notify(`已填入词库全部 ${all.length} 条负面标签；其中含 nsfw / nude 等，画成人内容请改用「通用画质 + 解剖」`, 'err');
                       return;
                     }
                     patch({ negative: NEGATIVE_TEXT[v] || '' });
