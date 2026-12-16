@@ -1020,49 +1020,16 @@ async function readBody(req, limit = 131072) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-/**
- * 浏览器信任栅栏：dsh 的 connection 服务提供 requestRejection(req)，
- * Host/Origin 被伪造（DNS 重绑定）或未认证的请求会返回一个 HTTP 状态码。
- * 服务缺失时只在加载时警告一次（老宿主），不阻塞插件启动。
- */
-function admissionGuard(ctx) {
-  let check;
-  ctx.inject(['connection'], (connectionCtx) => {
-    const fn = (request) => connectionCtx.connection.requestRejection(request);
-    check = fn;
-    return () => {
-      if (check === fn) check = undefined;
-    };
-  });
-  return () => check;
-}
-
-/** 把栅栏套在路由上：拒绝就吐 401/403/503，放行才进入真正的 handler。 */
-function withWebAdmission(route, getAdmission) {
-  return {
-    ...route,
-    handler: (req, res) => {
-      let rejection;
-      try {
-        rejection = getAdmission()?.(req);
-      } catch {
-        rejection = 503;
-      }
-      if (rejection === undefined) return route.handler(req, res);
-      res.writeHead(rejection, { 'content-type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ error: rejection === 401 ? 'unauthorized' : 'forbidden' }));
-    },
-  };
-}
-
 function registerRoutes(ctx, config) {
   const routes = ['state', 'generate', 'jobs', 'job', 'image', 'cancel', 'action', 'loras', 'controlnets', 'translate', 'library', 'setup'];
-  const getAdmission = admissionGuard(ctx);
   for (const route of routes) {
     ctx.effect(
       () =>
-        ctx.webServer.register(withWebAdmission({
+        ctx.webServer.register({
           kind: 'exact',
+          // DSH >= 0.2.2-rc.3 的 WebServer 路由默认要求认证（connection.requestRejection 已移除）：
+          // 显式声明 required，由宿主完成 Token / Origin / 准入校验，未认证请求到不了 handler。
+          auth: 'required',
           path: `${API}/${route}`,
           handler: async (req, res) => {
             const url = new URL(req.url || '/', 'http://127.0.0.1');
@@ -1259,7 +1226,7 @@ function registerRoutes(ctx, config) {
               return undefined;
             }
           },
-        }, getAdmission)),
+        }),
       `${name}: ${route}`,
     );
   }

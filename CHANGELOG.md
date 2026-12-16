@@ -2,6 +2,12 @@
 
 版本号跟随 `package.json`。日期为本地时间。
 
+## 1.14.1
+
+- **兼容 DSH 0.3.0-rc.3**：`connection.requestRejection()` 已在 DSH 0.2.2-rc.2 之后移除（Cordis Connection 改为 `admit()`，WebServer 路由改由 `auth` 声明准入）。旧写法在 0.3.0-rc.3 上会抛异常被捕获成 503，导致所有 `/api/anima-studio/*` 接口不可用
+  - 改为 `ctx.webServer.register({ kind: 'exact', auth: 'required', ... })`，由宿主统一做 Token / Origin / 准入校验（已适配新版的第三方插件 `dsh-image-gen` 0.13.0 也是这个写法）
+  - `engines.dsh` 改为 `^0.3.0-rc.3`
+
 ## 1.14.0
 
 - **转换结果缓存现在会过期**（10 分钟 TTL），并且 key 里带上实际使用的模型通道——换了模型或改了词库不用再重启 dsh 才能看到新结果
