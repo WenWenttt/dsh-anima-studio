@@ -2,6 +2,15 @@
 
 版本号跟随 `package.json`。日期为本地时间。
 
+## 1.14.2
+
+- **兼容 DSH 0.4.0-rc.1**
+  - `engines.dsh` 改为 `^0.4.0-rc.1`，`peerDependencies.@deepseek-ai/dsh-tools` 改为 `>=0.4.0-rc.1`
+  - **适配 `ctx.llm.listModels()` 改为异步**：DSH 0.4 返回 Promise，旧写法按同步数组读取会永远得到空目录。`translate.js` 的模型路由（`modelsOf / resolveRoute / routeInfo`）改为异步解析，并缓存同一轮路由查询的模型目录；`/state` 路由改为 `await routeInfo()`
+  - 修复两个连带问题：配置的模型是否存在于宿主目录无法被正确校验；没有当前会话模型时无法自动选中目录里第一个可用模型
+  - 回归测试把模型目录 mock 改为异步接口，新增「配置不存在的模型必须回退」与「`routeInfo` 等待异步目录」两条断言
+  - README / 维护手册改为 DSH 0.4 的安装方式与 6 处兼容性检查点
+
 ## 1.14.1
 
 - **兼容 DSH 0.3.0-rc.3**：`connection.requestRejection()` 已在 DSH 0.2.2-rc.2 之后移除（Cordis Connection 改为 `admit()`，WebServer 路由改由 `auth` 声明准入）。旧写法在 0.3.0-rc.3 上会抛异常被捕获成 503，导致所有 `/api/anima-studio/*` 接口不可用

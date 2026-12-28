@@ -18,7 +18,7 @@
 - 看 [Actions](https://github.com/WenWenttt/dsh-anima-studio/actions)：是否还是绿的（红了通常是 GitHub 环境变化，见第七节）
 - 看 dsh 是否发了新版（`dsh` 更新后务必本地跑一遍插件，见第三节）
 
-## 三、兼容性：升级 dsh 之后必须验证的 5 处
+## 三、兼容性：升级 dsh 之后必须验证的 6 处
 
 这个插件贴着 dsh 的私有约定写，**dsh 升级是最可能把它弄坏的原因**。每次 dsh 升级后，按顺序过一遍：
 
@@ -27,10 +27,11 @@
 | 1 | `window.__ModuleLoader__.load({ id, factory })` | `client.js` 第 1 行 | 侧边栏点「图片创作」空白、控制台报 `__ModuleLoader__ is not defined` |
 | 2 | `require('react')` / `require('react-dom')`（`createPortal`） | `client.js` 顶部 | 面板/下拉不出现，或报 `unexpected require` |
 | 3 | `ctx.slots.register` / `ctx.slots.inject`（`main`、`sidebar.panellist`） | `client.js` 末尾 `apply()` | 页面挂不上，或侧边栏没有入口 |
-| 4 | `ctx.webServer.register({ kind:'exact', path, handler })` | `index.js` `registerRoutes()` | 所有接口 404 |
-| 5 | `ctx.llm.prepareCall / stream`（中文转换的模型兜底） | `translate.js` `dispatch()` | 转换退回词典（功能降级但不出错），日志里有 "本机没有可用的模型服务" |
+| 4 | `ctx.webServer.register({ kind:'exact', path, auth:'required', handler })` | `index.js` `registerRoutes()` | 所有接口 401 / 403 / 404；`auth` 不要退回已移除的 `connection.requestRejection()` |
+| 5 | `ctx.llm.listModels()` 返回 Promise（DSH 0.4 起异步） | `translate.js` `modelsOf / resolveRoute / routeInfo` | 配置的模型不再校验、自动选模型失效；`/state` 的 LLM 路由信息为空 |
+| 6 | `ctx.llm.prepareCall / stream`（中文转换的模型兜底） | `translate.js` `dispatch()` | 转换退回词典（功能降级但不出错），日志里有 "本机没有可用的模型服务" |
 
-验证方法：重启 dsh → 打开「图片创作」→ 依次点「中 → 标签」「生成图片」（ComfyUI 开着时）。五步都通过就说明兼容。
+验证方法：重启 dsh 或在插件页重新启用插件 → 打开「图片创作」→ 确认页面顶部的 ComfyUI 状态和 `/api/anima-studio/state` 正常返回 → 点「中文 → 标签」→ 点「生成图片」（ComfyUI 开着时）。六步都通过就说明兼容。
 
 **ComfyUI 侧**（相对稳定，但注意）：
 

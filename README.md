@@ -3,7 +3,7 @@
 [![CI](https://github.com/WenWenttt/dsh-anima-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/WenWenttt/dsh-anima-studio/actions/workflows/ci.yml)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen)
-![dsh](https://img.shields.io/badge/dsh-%3E%3D0.2.2--rc.1-7c5cff)
+![dsh](https://img.shields.io/badge/dsh-%3E%3D0.4.0--rc.1-7c5cff)
 
 [更新日志](CHANGELOG.md) · [发布记录](https://github.com/WenWenttt/dsh-anima-studio/releases) · [参与开发](CONTRIBUTING.md)
 
@@ -28,33 +28,17 @@
 
 ## 安装
 
-**前提**：已装好 dsh（`dsh` >= 0.3.0-rc.3）。
+**前提**：已装好 dsh（`dsh` >= 0.4.0-rc.1）。
 
 ```bash
-# 1. 放进 dsh 的 profile（示例路径，以你的 profile 为准）
-git clone https://github.com/WenWenttt/dsh-anima-studio.git \
-  ~/.dsh/profiles/desktop/node_modules/dsh-anima-studio
+# 1. 克隆到本机任意目录（不要放进 profile 的 node_modules）
+git clone https://github.com/WenWenttt/dsh-anima-studio.git
 ```
 
-然后让 profile 认到它 —— 编辑 `~/.dsh/profiles/desktop/package.json`：
+2. 打开 dsh 侧边栏的 **插件** 页，点右上角 **添加插件**，输入刚克隆目录的**本地绝对路径**（例如 `D:\plugins\dsh-anima-studio`），然后点 **安装**。也可以直接粘贴仓库地址 `https://github.com/WenWenttt/dsh-anima-studio.git`，或 Release 里 `dsh-anima-studio.tgz` 的下载地址。
+3. 安装完成后如果条目处于停用状态，点 **立即启用**；侧边栏会出现「图片创作」。
 
-```jsonc
-{
-  "dependencies": {
-    "dsh-anima-studio": "link:./node_modules/dsh-anima-studio"
-  },
-  "dsh": {
-    "profile": {
-      "bundles": [
-        // …其它 bundle
-        "dsh-anima-studio"
-      ]
-    }
-  }
-}
-```
-
-重启 dsh，侧边栏出现「图片创作」即可。
+升级时在 **插件** 页移除旧条目后重新 **添加插件** 指向新目录，或覆盖本地目录后在插件页重新启用 / 重启 dsh。旧版在 profile 里手写 `link:` 依赖仍可用，但不再推荐。
 
 ## 拿到 ComfyUI 与模型（三种方式，选一种）
 
@@ -127,7 +111,7 @@ Animagine 是 SDXL 架构，文本编码器是英文 CLIP，中文会被切成�
 - 直接点「生成图片」也会自动转换：只要检测到汉字，先转成标签再提交，文本框里会显示转换结果和用了哪个引擎
 - 已经是英文的部分原样保留，中英混写没问题
 - 模型失败（没登录、超时、通道不支持）会自动退回词典结果，并在提示里写清失败原因
-- **转换通道跟随 DSH 当前模型**：优先用配置里指定且确实存在的通道，其次用当前会话 / 默认模型（`agentDefaultModel`），再次用宿主目录里第一个可用模型；点按钮旁的 `?` 能看到这次实际用的是哪条
+- **转换通道跟随 DSH 当前模型**：优先用配置里指定且确实存在的通道，其次用当前会话 / 默认模型（`agentDefaultModel`），再次用宿主目录里第一个可用模型（DSH 0.4 的 `ctx.llm.listModels()` 是异步的，插件会等待目录返回）；点按钮旁的 `?` 能看到这次实际用的是哪条
 
 #### 离线词库（tagdata.js）
 
@@ -309,7 +293,7 @@ npm test        # 词库/转换单元测试 + 迷你 React 渲染冒烟
 
 想参与开发（改代码、加词条、提 PR）先看 [CONTRIBUTING.md](CONTRIBUTING.md)：里面有 `client.js` 的单文件约束、测试怎么补、词库怎么重新生成。
 
-**维护者**请看 [docs/MAINTENANCE.md](docs/MAINTENANCE.md)：dsh 升级后的 5 处兼容性检查点、issue 处理 SOP、`scripts/release.ps1` 发版流程、回滚与退出方案。
+**维护者**请看 [docs/MAINTENANCE.md](docs/MAINTENANCE.md)：dsh 升级后的 6 处兼容性检查点、issue 处理 SOP、`scripts/release.ps1` 发版流程、回滚与退出方案。
 
 ## 词库与授权
 

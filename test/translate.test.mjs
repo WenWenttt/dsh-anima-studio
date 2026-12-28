@@ -1,9 +1,10 @@
-﻿// translate.js 单元测试：模式化提示词、质量标签清理、自动引擎、角色外观、无模型时的回退。
+// translate.js 单元测试：模式化提示词、质量标签清理、自动引擎、角色外观、无模型时的回退。
 import {
   systemPromptFor,
   stripQuality,
   resolveTags,
   llmTags,
+  routeInfo,
   pickMode,
   TRANSLATE_MODES,
   MODE_RULES,
@@ -97,7 +98,7 @@ function fakeCtx(reply, extra = {}) {
       };
     },
     listProviders: () => catalog.map((p) => ({ provider: p.provider, name: p.provider })),
-    listModels: (provider) => {
+    listModels: async (provider) => {
       const found = catalog.find((p) => p.provider === provider);
       return (found ? found.models : []).map((m) => ({ id: m, name: m }));
     },
@@ -137,6 +138,22 @@ check(
 const noSession = fakeCtx('smile', { catalog: cat });
 await resolveTags(noSession.ctx, { llmProvider: 'gone-channel', llmModel: 'x' }, '把帽子改成紫色', 'llm', 'img2img');
 check('without a session model the first catalog entry is used', noSession.calls[0].opts.provider === 'deepseek-account', noSession.calls[0].opts);
+
+const wrongModel = fakeCtx('smile', { catalog: cat, session: { provider: 'openai-main', model: 'gpt-5-mini' } });
+await resolveTags(wrongModel.ctx, { llmProvider: 'deepseek-account', llmModel: 'missing-model' }, '把帽子改成银色', 'llm', 'img2img');
+check(
+  'async catalog rejects a configured model that is not listed',
+  wrongModel.calls[0].opts.provider === 'openai-main' && wrongModel.calls[0].opts.model === 'gpt-5-mini',
+  wrongModel.calls[0].opts,
+);
+
+const infoCtx = fakeCtx('smile', { catalog: cat });
+const info = await routeInfo(infoCtx.ctx, { llmProvider: 'gone-channel', llmModel: 'y' });
+check(
+  'routeInfo awaits the async model catalog',
+  info.ok === true && info.provider === 'deepseek-account' && info.model === 'deepseek-flash' && info.llmAvailable === true,
+  info,
+);
 
 const validCfg = fakeCtx('smile', { catalog: cat, session: { provider: 'openai-main', model: 'gpt-5-mini' } });
 await resolveTags(validCfg.ctx, { llmProvider: 'deepseek-account', llmModel: 'deepseek-chat' }, '把帽子改成金色', 'llm', 'img2img');

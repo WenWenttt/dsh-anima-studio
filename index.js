@@ -1042,7 +1042,7 @@ function registerRoutes(ctx, config) {
 
               if (route === 'state' && req.method === 'GET') {
                 const health = await cachedHealth(config);
-                const llmRoute = routeInfo(ctx, config);
+                const llmRoute = await routeInfo(ctx, config);
                 return json(200, {
                   ...health,
                   baseURL: config.baseURL,

@@ -151,9 +151,11 @@ function providersOf(llm) {
   }
 }
 
-function modelsOf(llm, provider) {
+async function modelsOf(llm, provider) {
   try {
-    const list = typeof llm.listModels === 'function' ? llm.listModels(provider) : [];
+    // DSH 0.4 的 ctx.llm.listModels() 返回 Promise；旧代码按同步数组读，会永远得到空目录。
+    if (typeof llm.listModels !== 'function') return [];
+    const list = await llm.listModels(provider);
     return Array.isArray(list) ? list.map(modelIdOf).filter(Boolean) : [];
   } catch {
     return [];
@@ -183,7 +185,7 @@ function sessionRouteOf(ctx) {
  *
  * @returns {{ok:boolean, provider:string, model:string, source:'config'|'session'|'fallback'|'config-unverified'|'none', reason:string}}
  */
-export function resolveRoute(ctx, config, options = {}) {
+export async function resolveRoute(ctx, config, options = {}) {
   const wantedProvider = String(config?.llmProvider || '').trim();
   const wantedModel = String(config?.llmModel || '').trim();
   const key = `${wantedProvider}|${wantedModel}`;
@@ -203,25 +205,30 @@ export function resolveRoute(ctx, config, options = {}) {
 
   const providers = providersOf(llm);
   const catalogueKnown = providers.length > 0;
-  const usable = (provider, model) => {
+  const modelCache = new Map();
+  const modelsFor = (provider) => {
+    if (!modelCache.has(provider)) modelCache.set(provider, modelsOf(llm, provider));
+    return modelCache.get(provider);
+  };
+  const usable = async (provider, model) => {
     if (!catalogueKnown) return true;
     if (!providers.includes(provider)) return false;
-    const models = modelsOf(llm, provider);
+    const models = await modelsFor(provider);
     return models.length === 0 || models.includes(model);
   };
 
-  if (wantedProvider && wantedModel && usable(wantedProvider, wantedModel)) {
+  if (wantedProvider && wantedModel && (await usable(wantedProvider, wantedModel))) {
     return remember({ ok: true, provider: wantedProvider, model: wantedModel, source: 'config', reason: '' });
   }
 
   const session = sessionRouteOf(ctx);
-  if (session && usable(session.provider, session.model)) {
+  if (session && (await usable(session.provider, session.model))) {
     return remember({ ok: true, provider: session.provider, model: session.model, source: 'session', reason: '' });
   }
 
   if (catalogueKnown) {
     for (const provider of providers) {
-      const model = modelsOf(llm, provider)[0];
+      const model = (await modelsFor(provider))[0];
       if (model) return remember({ ok: true, provider, model, source: 'fallback', reason: '' });
     }
   }
@@ -245,8 +252,8 @@ export function resolveRoute(ctx, config, options = {}) {
 }
 
 /** 给 /state 用的只读视图。 */
-export function routeInfo(ctx, config) {
-  return { ...resolveRoute(ctx, config), llmAvailable: llmReady(ctx) };
+export async function routeInfo(ctx, config) {
+  return { ...(await resolveRoute(ctx, config)), llmAvailable: llmReady(ctx) };
 }
 
 function clampInt(value, min, max, fallback) {
@@ -285,7 +292,7 @@ export function normalizeTags(raw) {
 async function dispatch(ctx, config, text, signal, mode) {
   const llm = llmOf(ctx);
   if (!llm) throw new Error('本机没有可用的模型服务（ctx.llm 未挂载）');
-  const route = resolveRoute(ctx, config, { fresh: true });
+  const route = await resolveRoute(ctx, config, { fresh: true });
   if (!route.ok) throw new Error(`没有可用的模型通道：${route.reason}`);
   const { provider, model } = route;
   const maxTokens = clampInt(config.llmMaxTokens, 32, 4096, 320);
@@ -326,7 +333,7 @@ export async function llmTags(ctx, config, text, mode) {
   const source = String(text || '').trim();
   if (!source) return { text: '', tags: [], provider: '', model: '' };
   const resolvedMode = pickMode(mode);
-  const route = resolveRoute(ctx, config);
+  const route = await resolveRoute(ctx, config);
   const cacheKey = `${resolvedMode}\n${route.provider}/${route.model}\n${source}`;
 
   const hit = cache.get(cacheKey);
